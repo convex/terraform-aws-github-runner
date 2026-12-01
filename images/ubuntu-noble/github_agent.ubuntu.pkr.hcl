@@ -109,7 +109,6 @@ data "http" convex_rust_toolchain {
 
 locals {
   runner_version = coalesce(var.runner_version, trimprefix(jsondecode(data.http.github_runner_release_json.body).tag_name, "v"))
-  rust_toolchain = regex("channel = \"([^\"]+)\"", data.http.convex_rust_toolchain.body)[0]
   user_data      = <<-EOT
   #cloud-config
   system_info:
@@ -225,7 +224,7 @@ EOF
       "echo deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null",
       "sudo add-apt-repository -y ppa:git-core/ppa",
       "sudo apt-get -y update",
-      "sudo apt-get -y install docker-ce docker-ce-cli containerd.io jq git unzip build-essential cmake python3-dev python3-pip python3-setuptools postgresql-client autoconf automake binutils bzip2 coreutils dnsutils gnupg2 haveged iproute2 imagemagick iputils-ping jq libc++-dev libcurl4t64 libgbm-dev libgsl-dev libgtk-3-0t64 libmagic-dev libsqlite3-dev libtool libssl-dev lz4 net-tools netcat-openbsd p7zip-full p7zip-rar parallel rsync shellcheck sqlite3 unzip xz-utils zip libsodium-dev pkg-config",
+      "sudo apt-get -y install docker-ce docker-ce-cli containerd.io jq git unzip build-essential cmake python3-dev python3-pip python3-setuptools postgresql-client autoconf automake binutils bzip2 coreutils dnsutils gnupg2 haveged iproute2 imagemagick iputils-ping jq libc++-dev libcurl4t64 libgbm-dev libgsl-dev libgtk-3-0t64 libmagic-dev libsqlite3-dev libtool libssl-dev lz4 net-tools netcat-openbsd p7zip-full p7zip-rar parallel rsync shellcheck sqlite3 unzip xz-utils zip libsodium-dev pkg-config watchman",
       # Shared libraries for the chromium that puppeteer downloads itself. The
       # chromium-beta PPA this image used to install chromium-browser from
       # stopped publishing before noble. This is playwright's install-deps set
@@ -238,6 +237,12 @@ EOF
       "echo '{\"registry-mirrors\": [\"https://mirror.gcr.io/\"]}' | sudo tee /etc/docker/daemon.json",
       "sudo service docker restart",
       "sudo docker info | grep 'Registry Mirrors:' -A 1 | grep -q 'https://mirror.gcr.io/' || (echo 'Mirror not found in docker info' && exit 1)",
+      # Pre-populate the Docker layer cache with the database images CI jobs
+      # start as service containers. The runner still pulls service images on
+      # every job; with the layers present that pull only checks the manifest,
+      # and a moved tag or digest downloads just the changed layers.
+      "sudo docker pull public.ecr.aws/docker/library/postgres:16",
+      "sudo docker pull public.ecr.aws/docker/library/mysql:8.4.1-oracle@sha256:a7dc4a4e07a9c5d53c0cf36b5b4e8a1b3bb677cb0d544256a0581114a93ddf0f",
       "sudo usermod -a -G docker ${var.runner_username}",
       "sudo curl -f https://s3.amazonaws.com/amazoncloudwatch-agent/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb -o amazon-cloudwatch-agent.deb",
       "sudo dpkg -i amazon-cloudwatch-agent.deb",
@@ -283,6 +288,15 @@ EOF
     destination = "/tmp/actions-runner-bootstrap.service"
   }
 
+  provisioner "file" {
+    content     = data.http.convex_rust_toolchain.body
+    destination = "/tmp/rust-toolchain.toml"
+  }
+  provisioner "file" {
+    source      = "${path.root}/../install-rust.py"
+    destination = "/tmp/install-rust.py"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo install -o root -g root -m 0755 /tmp/start-runner.sh /usr/local/bin/start-runner.sh",
@@ -291,7 +305,15 @@ EOF
       "rm -f /tmp/actions-runner-bootstrap.service",
       "sudo systemctl daemon-reload",
       "sudo systemctl enable actions-runner-bootstrap.service",
-      "curl https://sh.rustup.rs -sSf | sh -s -- -y --default-toolchain ${local.rust_toolchain} --component rustfmt --component clippy"
+      "python3 /tmp/install-rust.py /tmp/rust-toolchain.toml",
+      "rm -f /tmp/install-rust.py /tmp/rust-toolchain.toml",
+      "~/.cargo/bin/rustup target list --installed"
+    ]
+  }
+
+  provisioner "shell" {
+    inline = [
+      "df -h /",
     ]
   }
 
