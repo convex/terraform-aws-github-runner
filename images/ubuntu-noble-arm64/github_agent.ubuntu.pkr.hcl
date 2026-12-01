@@ -110,7 +110,6 @@ data "http" convex_rust_toolchain {
 
 locals {
   runner_version = coalesce(var.runner_version, trimprefix(jsondecode(data.http.github_runner_release_json.body).tag_name, "v"))
-  rust_toolchain = regex("channel = \"([^\"]+)\"", data.http.convex_rust_toolchain.body)[0]
   user_data      = <<-EOT
   #cloud-config
   system_info:
@@ -224,7 +223,7 @@ EOF
       "sudo add-apt-repository --yes ppa:git-core/ppa",
       "sudo add-apt-repository --yes ppa:deadsnakes/ppa",
       "sudo apt-get -y update",
-      "sudo apt-get -y install docker-ce docker-ce-cli containerd.io jq git unzip build-essential cmake python3-dev python3-pip python3-setuptools postgresql-client autoconf automake binutils bzip2 coreutils dnsutils gnupg2 haveged iproute2 imagemagick iputils-ping jq libc++-dev libcurl4t64 libgbm-dev libgsl-dev libgtk-3-0t64 libmagic-dev libsqlite3-dev libtool libssl-dev lz4 net-tools netcat-openbsd p7zip-full p7zip-rar parallel rsync shellcheck sqlite3 unzip xz-utils zip chromium-browser libsodium-dev pkg-config",
+      "sudo apt-get -y install docker-ce docker-ce-cli containerd.io jq git unzip build-essential cmake python3-dev python3-pip python3-setuptools postgresql-client autoconf automake binutils bzip2 coreutils dnsutils gnupg2 haveged iproute2 imagemagick iputils-ping jq libc++-dev libcurl4t64 libgbm-dev libgsl-dev libgtk-3-0t64 libmagic-dev libsqlite3-dev libtool libssl-dev lz4 net-tools netcat-openbsd p7zip-full p7zip-rar parallel rsync shellcheck sqlite3 unzip xz-utils zip chromium-browser libsodium-dev pkg-config watchman",
       "sudo apt-get install -y --no-install-recommends python3.9-dev python3.9-venv python3.9-distutils",
       # Needed for vector database compilation
       "sudo apt-get -y install --no-install-recommends libsnappy-dev libgflags-dev llvm-dev libclang-dev clang zlib1g-dev libbz2-dev liblz4-dev libzstd-dev",
@@ -233,6 +232,12 @@ EOF
       "echo '{\"registry-mirrors\": [\"https://mirror.gcr.io/\"]}' | sudo tee /etc/docker/daemon.json",
       "sudo service docker restart",
       "sudo docker info | grep 'Registry Mirrors:' -A 1 | grep -q 'https://mirror.gcr.io/' || (echo 'Mirror not found in docker info' && exit 1)",
+      # Pre-populate the Docker layer cache with the database images CI jobs
+      # start as service containers. The runner still pulls service images on
+      # every job; with the layers present that pull only checks the manifest,
+      # and a moved tag or digest downloads just the changed layers.
+      "sudo docker pull public.ecr.aws/docker/library/postgres:16",
+      "sudo docker pull public.ecr.aws/docker/library/mysql:8.4.1-oracle@sha256:a7dc4a4e07a9c5d53c0cf36b5b4e8a1b3bb677cb0d544256a0581114a93ddf0f",
       "sudo usermod -a -G docker ${var.runner_username}",
       "sudo curl -f https://s3.amazonaws.com/amazoncloudwatch-agent/ubuntu/arm64/latest/amazon-cloudwatch-agent.deb -o amazon-cloudwatch-agent.deb",
       "sudo dpkg -i amazon-cloudwatch-agent.deb",
@@ -278,6 +283,15 @@ EOF
     destination = "/tmp/actions-runner-bootstrap.service"
   }
 
+  provisioner "file" {
+    content     = data.http.convex_rust_toolchain.body
+    destination = "/tmp/rust-toolchain.toml"
+  }
+  provisioner "file" {
+    source      = "${path.root}/../install-rust.py"
+    destination = "/tmp/install-rust.py"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo install -o root -g root -m 0755 /tmp/start-runner.sh /usr/local/bin/start-runner.sh",
@@ -286,7 +300,9 @@ EOF
       "rm -f /tmp/actions-runner-bootstrap.service",
       "sudo systemctl daemon-reload",
       "sudo systemctl enable actions-runner-bootstrap.service",
-      "curl https://sh.rustup.rs -sSf | sh -s -- -y --default-toolchain ${local.rust_toolchain} --component rustfmt --component clippy"
+      "python3 /tmp/install-rust.py /tmp/rust-toolchain.toml",
+      "rm -f /tmp/install-rust.py /tmp/rust-toolchain.toml",
+      "~/.cargo/bin/rustup target list --installed"
     ]
   }
 
@@ -317,6 +333,12 @@ EOF
       "sudo chmod -R a+rX /opt/chromium",
       "/opt/chromium/chrome-linux/chrome --version",
       "echo PUPPETEER_EXECUTABLE_PATH=/opt/chromium/chrome-linux/chrome | tee -a /opt/actions-runner/.env"
+    ]
+  }
+
+  provisioner "shell" {
+    inline = [
+      "df -h /",
     ]
   }
 
