@@ -7,7 +7,7 @@ on:
     paths:
       - "images/**"
       - ".github/workflows/packer-build.yml"
-      - "module/runners/templates/**"
+      - "modules/runners/templates/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -19,6 +19,7 @@ permissions:
 env:
   AWS_REGION: eu-west-1
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  PACKER_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 jobs:
   verify_packer:
@@ -28,7 +29,7 @@ jobs:
       image: index.docker.io/hashicorp/packer@sha256:12c441b8a3994e7df9f0e2692d9298f14c387e70bcc06139420977dbf80a137b # 1.11.2
     strategy:
       matrix:
-        image: ["linux-al2023", "windows-core-2019", "windows-core-2022", "ubuntu-focal", "ubuntu-jammy", "ubuntu-jammy-arm64"]
+        image: ["linux-al2023", "windows-core-2019", "windows-core-2022", "ubuntu-focal", "ubuntu-jammy", "ubuntu-jammy-arm64", "ubuntu-noble", "ubuntu-noble-arm64"]
     defaults:
       run:
         working-directory: images/${{ matrix.image }}
